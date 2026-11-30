@@ -22,7 +22,7 @@ struct DataBackupDocument: FileDocument {
 struct ContentView: View {
     @EnvironmentObject private var store: TrackerStore
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
     private var currentWeek: Int { store.weekIndex(of: today) }
     private var menuWeek: Int { min(max(currentWeek, 0), Plan.weeks.count - 1) }
     private var inPlan: Bool { currentWeek >= 0 && currentWeek < Plan.weeks.count }
@@ -105,7 +105,7 @@ struct HeaderView: View {
         Plan.calendar.dateComponents([.day], from: today, to: displayDate).day ?? 0
     }
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
     private var isPostRace: Bool { today > Plan.race }
     private var nextGoal: NextGoal? { isPostRace ? store.nextGoal : nil }
     private var displayDate: Date { nextGoal?.date ?? Plan.race }
@@ -187,7 +187,7 @@ struct NextGoalCard: View {
     @EnvironmentObject private var store: TrackerStore
     @State private var showingEditor = false
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -336,7 +336,7 @@ struct NextGoalEditor: View {
     @State private var errorMessage: String?
     @State private var loaded = false
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
 
     var body: some View {
         NavigationStack {
@@ -355,6 +355,7 @@ struct NextGoalEditor: View {
                     Section {
                         Button("次の目標を削除", role: .destructive) {
                             store.clearNextGoal()
+                            NotificationManager.reschedule(store: store)
                             dismiss()
                         }
                     }
@@ -409,6 +410,7 @@ struct NextGoalEditor: View {
         store.setNextGoal(NextGoal(name: trimmedName, date: date,
                                    target: trimmedTarget.isEmpty ? nil : trimmedTarget,
                                    planStart: store.planStartForGoal(date: date, today: today)))
+        NotificationManager.reschedule(store: store)
         dismiss()
     }
 }
@@ -486,11 +488,12 @@ struct TodayCard: View {
     @State private var showingForm = false
     @State private var selectedMenu = ""
     @State private var kmText = ""
+    @State private var errorMessage: String?
     @State private var selectedPains: Set<BodyPart> = []
     @State private var feel: Feel?
     @State private var showingPainEditor = false
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
     /// 筋トレは筋トレタブで扱う。筋トレだけの日はランの記録なしとして表示する
     private var todayLog: RunLog? { store.runLog(on: today) }
 
@@ -644,6 +647,14 @@ struct TodayCard: View {
                     .multilineTextAlignment(.center)
             }
         }
+        .alert("入力エラー", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
     }
@@ -659,7 +670,11 @@ struct TodayCard: View {
     }
 
     private func save() {
-        let km = Double(kmText.replacingOccurrences(of: ",", with: "."))
+        let km = DistanceInput.parse(kmText)
+        if !kmText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && km == nil {
+            errorMessage = "距離は0以上の数値で入力してください"
+            return
+        }
         store.record(
             preservingAttachedFields(RunLog(type: .run, menu: selectedMenu, km: km,
                                              pains: selectedPains.isEmpty ? nil : Array(selectedPains), feel: feel)),
@@ -816,6 +831,8 @@ struct MenuCard: View {
 // MARK: - 今日の食事
 
 struct MealCard: View {
+    @EnvironmentObject private var store: TrackerStore
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -825,7 +842,7 @@ struct MealCard: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            ForEach(Meals.tips(on: Date()), id: \.self) { tip in
+            ForEach(Meals.tips(on: store.today), id: \.self) { tip in
                 HStack(alignment: .top, spacing: 8) {
                     Circle()
                         .fill(.orange)
@@ -956,7 +973,7 @@ struct StatsCard: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            stat(value: "\(store.streak(today: Date()))", label: "週連続達成")
+            stat(value: "\(store.streak(today: store.today))", label: "週連続達成")
             stat(value: "\(store.totalRuns)", label: "合計ラン")
             stat(value: Format.km(store.totalKm), label: "合計km")
         }
@@ -989,7 +1006,7 @@ struct CalendarCard: View {
     let weeks: [Int]
     @State private var selectedDay: CalendarDaySelection?
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1179,7 +1196,7 @@ struct DayLogEditor: View {
                     }
                 }
             }
-            .navigationTitle(existingLog == nil ? "記録を追加" : "記録を編集")
+            .navigationTitle(store.runLog(on: date) == nil ? "記録を追加" : "記録を編集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1244,10 +1261,7 @@ struct DayLogEditor: View {
     }
 
     private func parsedKm() -> Double? {
-        let text = kmText.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: ".")
-        guard !text.isEmpty, let value = Double(text), value.isFinite, value >= 0 else { return nil }
-        return value
+        DistanceInput.parse(kmText)
     }
 
     private func preservingHealthFields(_ log: RunLog) -> RunLog {

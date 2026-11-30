@@ -26,6 +26,7 @@ final class HealthKitManager: ObservableObject {
 
     @Published var isEnabled = UserDefaults.standard.bool(forKey: enabledKey)
     @Published private(set) var isSyncing = false
+    private var isSyncingMetrics = false
     @Published private(set) var lastSyncAt = UserDefaults.standard.object(forKey: lastSyncKey) as? Date
     @Published private(set) var lastMessage = UserDefaults.standard.string(forKey: lastMessageKey)
     @Published private(set) var lastMessageIsError = UserDefaults.standard.bool(forKey: lastMessageIsErrorKey)
@@ -52,14 +53,17 @@ final class HealthKitManager: ObservableObject {
 
     func syncWorkouts(into tracker: TrackerStore) async {
         guard !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        await performSyncWorkouts(into: tracker)
+    }
+
+    private func performSyncWorkouts(into tracker: TrackerStore) async {
         guard isAvailable else {
             setMessage("この端末ではヘルスケアを利用できません", isError: true)
             return
         }
         guard isEnabled else { return }
-
-        isSyncing = true
-        defer { isSyncing = false }
 
         // プラン開始前の走り込みも拾えるよう7/1から
         let from = Plan.date(2026, 7, 1)
@@ -108,13 +112,18 @@ final class HealthKitManager: ObservableObject {
 
     /// ワークアウトと体調をまとめて同期する。アプリ起動・復帰時に呼ぶ
     func syncAll(into tracker: TrackerStore) async {
-        await syncWorkouts(into: tracker)
+        guard !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        await performSyncWorkouts(into: tracker)
         await syncMetrics(into: tracker)
     }
 
     /// 直近14日の体重・睡眠・歩数・安静時心拍を日ごとに集計して取り込む。失敗しても画面には出さない(手入力で補える)
     func syncMetrics(into tracker: TrackerStore) async {
-        guard isAvailable, isEnabled else { return }
+        guard !isSyncingMetrics, isAvailable, isEnabled else { return }
+        isSyncingMetrics = true
+        defer { isSyncingMetrics = false }
         if !UserDefaults.standard.bool(forKey: Self.metricsRequestedKey) {
             UserDefaults.standard.set(true, forKey: Self.metricsRequestedKey)
             try? await healthStore.requestAuthorization(toShare: [], read: Self.readTypes)

@@ -413,6 +413,16 @@ extension RunLog {
     var hasHealthDistance: Bool { autoKm != nil }
 }
 
+/// 距離・重量などの非負小数入力のパース。バックアップ検証と同じ基準で不正値を弾く
+enum DistanceInput {
+    static func parse(_ input: String) -> Double? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard !text.isEmpty, let value = Double(text), value.isFinite, value >= 0 else { return nil }
+        return value
+    }
+}
+
 /// 表示書式。ビューからも通知からも使うのでドメイン側に置く
 enum Format {
     /// 384.3 → "6:24/km"
@@ -595,6 +605,9 @@ enum TrackerBackupError: LocalizedError {
 
 @MainActor
 final class TrackerStore: ObservableObject {
+    /// アプリ復帰・日付変更で更新される基準日(グレゴリオ暦の当日0時)
+    @Published private(set) var today: Date = Plan.calendar.startOfDay(for: Date())
+
     @Published private(set) var logs: [String: RunLog] = [:] {
         didSet { persist() }
     }
@@ -734,6 +747,14 @@ final class TrackerStore: ObservableObject {
 
     func clearNextGoal() {
         nextGoal = nil
+    }
+
+    /// 日付またぎ時に現在日を更新して表示を追従させる
+    func refreshToday(now: Date = Date()) {
+        let start = Plan.calendar.startOfDay(for: now)
+        if start != today {
+            today = start
+        }
     }
 
     func key(for date: Date) -> String { keyFormatter.string(from: date) }
@@ -1412,13 +1433,17 @@ extension TrackerStore {
         (value.planStart.map { $0 <= value.date } ?? true)
     }
 
-    private static func isValidDateKey(_ value: String) -> Bool {
+    private static let validationDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Plan.calendar
         formatter.dateFormat = "yyyy-MM-dd"
-        guard let date = formatter.date(from: value) else { return false }
-        return formatter.string(from: date) == value
+        return formatter
+    }()
+
+    private static func isValidDateKey(_ value: String) -> Bool {
+        guard let date = validationDateFormatter.date(from: value) else { return false }
+        return validationDateFormatter.string(from: date) == value
     }
 }
 

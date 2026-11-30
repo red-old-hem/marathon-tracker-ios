@@ -18,7 +18,7 @@ struct DistanceChartCard: View {
     }
 
     private var currentWeek: Int {
-        store.weekIndex(of: Plan.calendar.startOfDay(for: Date()))
+        store.weekIndex(of: store.today)
     }
     private var stats: [WeekStat] { weeks.map { store.stat(week: $0) } }
     private var selected: WeekStat? {

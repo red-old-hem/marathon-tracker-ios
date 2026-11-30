@@ -5,7 +5,7 @@ import SwiftUI
 struct DailyView: View {
     @EnvironmentObject private var store: TrackerStore
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
 
     var body: some View {
         ScrollView {
@@ -564,7 +564,9 @@ struct EntryEditor: View {
                                 set: { on in
                                     entry.groups.removeAll { $0 == group }
                                     if on { entry.groups.append(group) }
-                                    entry.groups.sort { MealGroup.all.firstIndex(of: $0)! < MealGroup.all.firstIndex(of: $1)! }
+                                    entry.groups.sort {
+                                        (MealGroup.all.firstIndex(of: $0) ?? .max) < (MealGroup.all.firstIndex(of: $1) ?? .max)
+                                    }
                                 }
                             ))
                         }
@@ -604,6 +606,9 @@ struct EntryEditor: View {
 
     private func save() {
         entry.time = TrackerStore.timeString(time)
+        if entry.kind != .meal {
+            entry.groups = []
+        }
         do {
             try store.addEntry(entry)
             dismiss()
@@ -648,10 +653,11 @@ struct MetricCard: View {
                     .accessibilityLabel("気分 \(value)")
                 }
             }
-            HStack(spacing: 16) {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 12) {
                 value("体重", metric?.weight.map { String(format: "%.1fkg", $0) }, auto: metric?.weightKg == nil)
                 value("睡眠", metric?.sleep.map { String(format: "%.1f時間", $0) }, auto: metric?.sleepHours == nil)
                 value("歩数", metric?.steps.map { "\($0)歩" }, auto: true)
+                value("安静時心拍", metric?.autoRestingHR.map { "\($0)bpm" }, auto: true)
             }
         }
         .dailyCard()
