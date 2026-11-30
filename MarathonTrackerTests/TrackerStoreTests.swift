@@ -3,6 +3,16 @@ import XCTest
 
 @MainActor
 final class TrackerStoreTests: XCTestCase {
+    func testDistanceInputRejectsValuesThatCannotBeRestored() {
+        XCTAssertEqual(DistanceInput.parse(" 6,5 "), 6.5)
+        XCTAssertEqual(DistanceInput.parse("0"), 0)
+        XCTAssertNil(DistanceInput.parse(""))
+        XCTAssertNil(DistanceInput.parse("abc"))
+        XCTAssertNil(DistanceInput.parse("-1"))
+        XCTAssertNil(DistanceInput.parse("inf"))
+        XCTAssertNil(DistanceInput.parse("nan"))
+    }
+
     private var defaults: UserDefaults!
     private var suiteName: String!
 
@@ -116,6 +126,49 @@ final class TrackerStoreTests: XCTestCase {
         let blankDay = Plan.date(2026, 11, 14)
         XCTAssertNotNil(store.previousStrength(before: blankDay))
         XCTAssertNil(store.log(on: blankDay))
+    }
+
+    func testRunReminderDaysIncludesStrengthOnlyDayAndSkipsLoggedRunDays() {
+        let store = makeStore()
+        let start = Plan.date(2026, 7, 6)
+        store.recordStrength(strength(.upper), on: Plan.date(2026, 7, 6))
+        store.record(RunLog(type: .run, km: 5), on: Plan.date(2026, 7, 7))
+        store.record(RunLog(type: .mini), on: Plan.date(2026, 7, 8))
+        store.record(RunLog(type: .rest), on: Plan.date(2026, 7, 9))
+
+        let keys = NotificationManager.runReminderDays(from: start, store: store).map(store.key(for:))
+
+        XCTAssertEqual(keys.count, 11)
+        XCTAssertTrue(keys.contains("2026-07-06"), "筋トレのみの日はラン通知対象に残す")
+        XCTAssertFalse(keys.contains("2026-07-07"))
+        XCTAssertFalse(keys.contains("2026-07-08"))
+        XCTAssertFalse(keys.contains("2026-07-09"))
+    }
+
+    func testRunReminderDaysAfterRaceFollowsNextGoal() {
+        let store = makeStore()
+        let postRace = Plan.date(2026, 11, 16)
+
+        XCTAssertTrue(NotificationManager.runReminderDays(from: postRace, store: store).isEmpty)
+
+        store.setNextGoal(NextGoal(name: "次のマラソン", date: Plan.date(2026, 11, 20)))
+        let withGoal = NotificationManager.runReminderDays(from: postRace, store: store).map(store.key(for:))
+        XCTAssertEqual(withGoal, ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"])
+
+        store.clearNextGoal()
+        XCTAssertTrue(NotificationManager.runReminderDays(from: postRace, store: store).isEmpty)
+    }
+
+    func testRefreshTodayUpdatesAcrossDayBoundary() {
+        let store = makeStore()
+        let day1 = Plan.date(2026, 11, 20)
+        let day2Evening = Plan.calendar.date(bySettingHour: 23, minute: 30, second: 0, of: Plan.date(2026, 11, 21))!
+
+        store.refreshToday(now: day1)
+        XCTAssertEqual(store.today, day1)
+
+        store.refreshToday(now: day2Evening)
+        XCTAssertEqual(store.today, Plan.date(2026, 11, 21))
     }
 
     private func isolatedDefaults() -> UserDefaults {

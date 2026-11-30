@@ -20,6 +20,17 @@ enum NotificationManager {
         }
     }
 
+    /// ラン通知を予約する日。岡山のレース日、またはレース後は次の目標の開催日までのうちラン未記録の日
+    static func runReminderDays(from today: Date, store: TrackerStore) -> [Date] {
+        let cal = Plan.calendar
+        let start = cal.startOfDay(for: today)
+        let lastDay = Plan.isAfterRace(start) ? store.nextGoal.map { cal.startOfDay(for: $0.date) } : Plan.race
+        guard let lastDay, start <= lastDay else { return [] }
+        return (0..<14).compactMap { cal.date(byAdding: .day, value: $0, to: start) }.filter {
+            $0 <= lastDay && store.runLog(on: $0) == nil
+        }
+    }
+
     static func requestAuthorization() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
@@ -36,11 +47,7 @@ enum NotificationManager {
                      title: "今日の30秒メモ", body: "少し面白かった作業と、消耗した作業を一語ずつ残そう")
         }
 
-        guard today <= Plan.race else { return }
-
-        for offset in 0..<14 {
-            guard let day = cal.date(byAdding: .day, value: offset, to: today), day <= Plan.race else { continue }
-            guard store.log(on: day) == nil else { continue }
+        for day in runReminderDays(from: today, store: store) {
             let weekday = cal.component(.weekday, from: day)
 
             if runWeekdays.contains(weekday) {

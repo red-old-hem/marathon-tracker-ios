@@ -32,6 +32,7 @@ struct MarathonTrackerApp: App {
             }
             .environmentObject(store)
             .onAppear {
+                store.refreshToday()
                 UNUserNotificationCenter.current().delegate = router
                 NotificationManager.requestAuthorization()
                 NotificationManager.reschedule(store: store)
@@ -39,9 +40,14 @@ struct MarathonTrackerApp: App {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
+                    store.refreshToday()
                     NotificationManager.reschedule(store: store)
                     Task { await HealthKitManager.shared.syncAll(into: store) }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                store.refreshToday()
+                NotificationManager.reschedule(store: store)
             }
         }
     }

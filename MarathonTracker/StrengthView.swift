@@ -2,6 +2,28 @@ import SwiftUI
 
 // MARK: - 筋トレタブ(ランと分けて表示する。データは同じ日の RunLog.strength に保存)
 
+private enum StrengthDateFormat {
+    private static func makeFormatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.calendar = Plan.calendar
+        f.dateFormat = format
+        return f
+    }
+
+    static let weekStart = makeFormatter("yyyy年M月d日")
+    static let monthDay = makeFormatter("M月d日")
+    static let monthDayWeekday = makeFormatter("M月d日(EEEE)")
+    static let accessibilityDate = makeFormatter("yyyy年M月d日")
+    static let full: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.calendar = Plan.calendar
+        f.dateStyle = .full
+        return f
+    }()
+}
+
 struct StrengthView: View {
     @EnvironmentObject private var store: TrackerStore
     @State private var selectedDay = Plan.calendar.startOfDay(for: Date())
@@ -18,6 +40,11 @@ struct StrengthView: View {
             .padding(.bottom, 8)
         }
         .background(Color(.systemGroupedBackground))
+        .onChange(of: store.today) { oldToday, newToday in
+            if Plan.calendar.isDate(selectedDay, inSameDayAs: oldToday) {
+                selectedDay = newToday
+            }
+        }
     }
 }
 
@@ -25,7 +52,7 @@ struct StrengthWeekStrip: View {
     @EnvironmentObject private var store: TrackerStore
     @Binding var selectedDay: Date
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
     private var monday: Date { TrackerStore.monday(of: selectedDay) }
     private let weekdays = ["月", "火", "水", "木", "金", "土", "日"]
 
@@ -35,7 +62,7 @@ struct StrengthWeekStrip: View {
                 Button { moveWeek(-1) } label: { Image(systemName: "chevron.left") }
                     .accessibilityLabel("前の週")
                 Spacer()
-                Text(monday.formatted(.dateTime.year().month().day()) + " の週")
+                Text(StrengthDateFormat.weekStart.string(from: monday) + " の週")
                     .font(.subheadline.bold())
                 Spacer()
                 Button { moveWeek(1) } label: { Image(systemName: "chevron.right") }
@@ -51,7 +78,7 @@ struct StrengthWeekStrip: View {
                     } label: {
                         VStack(spacing: 4) {
                             Text(weekdays[offset]).font(.caption2)
-                            Text(day.formatted(.dateTime.day())).font(.subheadline.bold())
+                            Text("\(Plan.calendar.component(.day, from: day))").font(.subheadline.bold())
                             Circle().fill(store.log(on: day)?.strength == nil ? Color.clear : Color.teal)
                                 .frame(width: 5, height: 5)
                         }
@@ -62,7 +89,7 @@ struct StrengthWeekStrip: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(day > today)
-                    .accessibilityLabel(day.formatted(date: .abbreviated, time: .omitted) + (store.log(on: day)?.strength == nil ? "" : " 筋トレ記録あり"))
+                    .accessibilityLabel(StrengthDateFormat.accessibilityDate.string(from: day) + (store.log(on: day)?.strength == nil ? "" : " 筋トレ記録あり"))
                 }
             }
             DatePicker("別の日へ", selection: $selectedDay, in: ...today, displayedComponents: .date)
@@ -90,7 +117,7 @@ struct StrengthDailyCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(day.formatted(.dateTime.month().day().weekday(.wide))).font(.headline)
+                Text(StrengthDateFormat.monthDayWeekday.string(from: day)).font(.headline)
                 Spacer()
                 if let strength {
                     Text(strength.category.label).font(.caption).foregroundStyle(.secondary)
@@ -153,7 +180,7 @@ struct StrengthHistoryCard: View {
     @State private var editing: CalendarDaySelection?
     @State private var pastDay = Plan.calendar.date(byAdding: .day, value: -1, to: Plan.calendar.startOfDay(for: Date()))!
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -210,7 +237,7 @@ struct StrengthCard: View {
     @State private var showingEditor = false
     @State private var initialTemplate: StrengthTemplate?
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
     private var strength: StrengthLog? { store.log(on: today)?.strength }
     private var suggestion: StrengthSuggestion { store.strengthSuggestion(on: today) }
 
@@ -333,7 +360,7 @@ struct StrengthMenuCard: View {
     @State private var selectedExercises: [String: Set<Int>] = [:]
     @State private var confirmingStop = false
 
-    private var today: Date { Plan.calendar.startOfDay(for: Date()) }
+    private var today: Date { store.today }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -487,7 +514,7 @@ struct StrengthMenuCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("筋トレメニュー").font(.subheadline.bold())
             if let start = store.strengthProgramStart {
-                Text("\(start.formatted(.dateTime.month().day()))の週から開始します")
+                Text("\(StrengthDateFormat.monthDay.string(from: start))の週から開始します")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -554,6 +581,42 @@ struct SorenessChips: View {
     }
 }
 
+private struct ExerciseDraft: Identifiable {
+    let id: UUID
+    var name: String
+    var weightText: String
+    var reps: Int
+    var sets: Int
+
+    init(id: UUID = UUID(), name: String, weightText: String, reps: Int, sets: Int) {
+        self.id = id
+        self.name = name
+        self.weightText = weightText
+        self.reps = reps
+        self.sets = sets
+    }
+
+    init(_ exercise: StrengthExercise) {
+        self.id = UUID()
+        self.name = exercise.name
+        self.weightText = exercise.weightKg.map(Format.km) ?? ""
+        self.reps = exercise.reps
+        self.sets = exercise.sets
+    }
+
+    var trimmedWeightText: String {
+        weightText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var weightLabel: String {
+        guard !trimmedWeightText.isEmpty else { return "自重" }
+        if let parsed = DistanceInput.parse(trimmedWeightText) {
+            return "\(Format.km(parsed))kg"
+        }
+        return "\(trimmedWeightText)kg"
+    }
+}
+
 struct StrengthLogEditor: View {
     @EnvironmentObject private var store: TrackerStore
     @Environment(\.dismiss) private var dismiss
@@ -563,10 +626,10 @@ struct StrengthLogEditor: View {
     let initialStrength: StrengthLog?
     let mergeInitialStrength: Bool
 
-    @State private var expandedExercise: Int?
+    @State private var expandedExerciseID: UUID?
     @State private var category: StrengthCategory = .full
     @State private var templateName: String?
-    @State private var exercises: [StrengthExercise] = []
+    @State private var drafts: [ExerciseDraft] = []
     @State private var rpe = 0
     @State private var soreness: Set<SorenessArea> = []
     @State private var errorMessage: String?
@@ -583,11 +646,7 @@ struct StrengthLogEditor: View {
     private var existingStrength: StrengthLog? { store.log(on: date)?.strength }
 
     private var dateLabel: String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
-        f.calendar = Plan.calendar
-        f.dateStyle = .full
-        return f.string(from: date)
+        StrengthDateFormat.full.string(from: date)
     }
 
     var body: some View {
@@ -616,36 +675,37 @@ struct StrengthLogEditor: View {
                 }
 
                 Section("種目") {
-                    ForEach(exercises.indices, id: \.self) { index in
+                    ForEach($drafts) { $draft in
                         DisclosureGroup(isExpanded: Binding(
-                            get: { expandedExercise == index },
-                            set: { expandedExercise = $0 ? index : nil }
+                            get: { expandedExerciseID == draft.id },
+                            set: { expandedExerciseID = $0 ? draft.id : nil }
                         )) {
                             HStack {
-                                TextField("種目名", text: $exercises[index].name)
+                                TextField("種目名", text: $draft.name)
                                 Button(role: .destructive) {
-                                    exercises.remove(at: index)
-                                    expandedExercise = nil
+                                    let targetID = draft.id
+                                    if expandedExerciseID == targetID { expandedExerciseID = nil }
+                                    drafts.removeAll { $0.id == targetID }
                                 } label: {
                                     Image(systemName: "trash")
                                 }
                                 .accessibilityLabel("種目を削除")
                             }
                             HStack {
-                                TextField("重量 kg（自重なら空欄）", text: weightBinding(for: index))
+                                TextField("重量 kg（自重なら空欄）", text: $draft.weightText)
                                     .keyboardType(.decimalPad)
-                                Button("−2.5") { adjustWeight(at: index, by: -2.5) }
+                                Button("−2.5") { adjustWeight(for: $draft.weightText, by: -2.5) }
                                     .buttonStyle(.bordered)
-                                Button("+2.5") { adjustWeight(at: index, by: 2.5) }
+                                Button("+2.5") { adjustWeight(for: $draft.weightText, by: 2.5) }
                                     .buttonStyle(.bordered)
                             }
-                            Stepper("\(exercises[index].sets)セット", value: $exercises[index].sets, in: 1...20)
-                            Stepper("\(exercises[index].reps)回", value: $exercises[index].reps, in: 1...100)
+                            Stepper("\(draft.sets)セット", value: $draft.sets, in: 1...20)
+                            Stepper("\(draft.reps)回", value: $draft.reps, in: 1...100)
                         } label: {
                             HStack {
-                                Text(exercises[index].name.isEmpty ? "新しい種目" : exercises[index].name)
+                                Text(draft.name.isEmpty ? "新しい種目" : draft.name)
                                 Spacer()
-                                Text("\(exercises[index].weightKg.map { Format.km($0) + "kg" } ?? "自重") · \(exercises[index].reps)回×\(exercises[index].sets)")
+                                Text("\(draft.weightLabel) · \(draft.reps)回×\(draft.sets)")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -655,15 +715,17 @@ struct StrengthLogEditor: View {
                             Menu(group.name) {
                                 ForEach(group.machines, id: \.self) { machine in
                                     Button(machine) {
-                                        exercises.append(store.suggestedExercise(named: machine, on: date))
-                                        expandedExercise = exercises.count - 1
+                                        let draft = ExerciseDraft(store.suggestedExercise(named: machine, on: date))
+                                        drafts.append(draft)
+                                        expandedExerciseID = draft.id
                                     }
                                 }
                             }
                         }
                         Button("自由入力") {
-                            exercises.append(StrengthExercise(name: "", reps: 10, sets: 3))
-                            expandedExercise = exercises.count - 1
+                            let draft = ExerciseDraft(name: "", weightText: "", reps: 10, sets: 3)
+                            drafts.append(draft)
+                            expandedExerciseID = draft.id
                         }
                     } label: {
                         Label("種目を追加", systemImage: "plus")
@@ -743,13 +805,13 @@ struct StrengthLogEditor: View {
                 ? existingStrength.addingRecommendedExercises(initialStrength!) : existingStrength
             category = draft.category
             templateName = draft.templateName
-            exercises = draft.exercises
+            setExercises(draft.exercises)
             rpe = draft.rpe ?? 0
             soreness = Set(draft.soreness ?? [])
         } else if let initialStrength {
             category = initialStrength.category
             templateName = initialStrength.templateName
-            exercises = initialStrength.exercises
+            setExercises(initialStrength.exercises)
             rpe = 0
             soreness = []
         } else if let initialTemplate {
@@ -760,7 +822,12 @@ struct StrengthLogEditor: View {
     private func apply(_ template: StrengthTemplate) {
         category = template.category
         templateName = template.name
-        exercises = template.exercises.map { store.withLastWeight($0, on: date) }
+        setExercises(template.exercises.map { store.withLastWeight($0, on: date) })
+    }
+
+    private func setExercises(_ value: [StrengthExercise]) {
+        drafts = value.map(ExerciseDraft.init)
+        expandedExerciseID = nil
     }
 
     private func rpeRange(_ value: Int) -> Int {
@@ -774,29 +841,22 @@ struct StrengthLogEditor: View {
         }
     }
 
-    private func adjustWeight(at index: Int, by delta: Double) {
-        let current = exercises[index].weightKg ?? 0
-        exercises[index].weightKg = max(0, current + delta)
-    }
-
-    private func weightBinding(for index: Int) -> Binding<String> {
-        Binding(
-            get: { exercises[index].weightKg.map(Format.km) ?? "" },
-            set: { text in
-                let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: ",", with: ".")
-                exercises[index].weightKg = Double(normalized)
-            }
-        )
+    private func adjustWeight(for text: Binding<String>, by delta: Double) {
+        let current = DistanceInput.parse(text.wrappedValue) ?? 0
+        text.wrappedValue = Format.km(max(0, current + delta))
     }
 
     private func save() {
-        let normalizedExercises = exercises.map { exercise in
+        guard drafts.allSatisfy({ $0.trimmedWeightText.isEmpty || DistanceInput.parse($0.weightText) != nil }) else {
+            errorMessage = "重量は0以上の数値で入力してください"
+            return
+        }
+        let normalizedExercises = drafts.map { draft in
             StrengthExercise(
-                name: exercise.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                weightKg: exercise.weightKg,
-                reps: exercise.reps,
-                sets: exercise.sets
+                name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
+                weightKg: DistanceInput.parse(draft.weightText),
+                reps: draft.reps,
+                sets: draft.sets
             )
         }
         guard !normalizedExercises.isEmpty else {

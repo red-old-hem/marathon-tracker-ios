@@ -7,7 +7,7 @@ struct WeeklyReviewView: View {
 
     @State private var weekStart = TrackerStore.monday(of: Date())
 
-    private var thisWeek: Date { TrackerStore.monday(of: Date()) }
+    private var thisWeek: Date { TrackerStore.monday(of: store.today) }
 
     var body: some View {
         ScrollView {
@@ -22,6 +22,13 @@ struct WeeklyReviewView: View {
             .padding(.bottom, 8)
         }
         .background(Color(.systemGroupedBackground))
+        .onChange(of: store.today) { oldToday, newToday in
+            let oldWeek = TrackerStore.monday(of: oldToday)
+            let newWeek = TrackerStore.monday(of: newToday)
+            if Plan.calendar.isDate(weekStart, inSameDayAs: oldWeek) {
+                weekStart = newWeek
+            }
+        }
     }
 
     private var weekSwitcher: some View {
